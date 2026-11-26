@@ -1,0 +1,20 @@
+# Build outputs
+build/
+build-*/
+cmake-build-*/
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.lib
+*.exe
+*.pdb
+
+# Prebuilt binaries are published as release assets, not tracked
+VELVET2/Release/
+
+# macOS / editors
+.DS_Store
+.vscode/
+.idea/
