@@ -45,7 +45,10 @@ public:
     double getTailLengthSeconds() const override { return 0.02; }
 
     //==============================================================================
-    int getNumPrograms() override { return 1; }
+    // The preset bank is exposed through the editor and through state, not as host
+    // programs. Reporting one nameless program made the VST3 SDK validator fail its
+    // program scan ("Program 000: has no name"), so report none.
+    int getNumPrograms() override { return 0; }
     int getCurrentProgram() override { return 0; }
     void setCurrentProgram (int) override {}
     const juce::String getProgramName (int) override { return {}; }
