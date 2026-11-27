@@ -17,6 +17,11 @@ name: CI
 # The plug-in test app never creates a window and no editor is shown, so no
 # interactive desktop is needed; Linux still runs it under Xvfb because JUCE
 # initialises the GUI subsystem on startup.
+#
+# Speed: the JUCE checkout is cached per OS and handed to CMake through
+# FETCHCONTENT_SOURCE_DIR_JUCE, so configure no longer clones it. Object files
+# go through ccache (Linux, macOS) or sccache (Windows), which are cached
+# between runs and reused as long as the compiler, flags and sources match.
 
 on:
   push:
@@ -30,6 +35,12 @@ permissions:
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  JUCE_TAG: 8.0.15
+  # sccache talks to the GitHub Actions cache service directly.
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_GHA_VERSION: "1"
 
 jobs:
   build-and-test:
@@ -55,6 +66,41 @@ jobs:
       - name: Check out sources
         uses: actions/checkout@v4
 
+      # ---------------------------------------------------------------------
+      # JUCE source (a shallow clone of the pinned tag, cached per OS)
+      # ---------------------------------------------------------------------
+      - name: Restore JUCE source
+        id: juce-cache
+        uses: actions/cache@v4
+        with:
+          path: juce
+          key: juce-${{ env.JUCE_TAG }}-${{ runner.os }}
+
+      - name: Clone JUCE ${{ env.JUCE_TAG }}
+        if: steps.juce-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          git clone --depth 1 --branch "$JUCE_TAG" https://github.com/juce-framework/JUCE.git juce
+          # FetchContent is pointed at the checkout directly, so the git
+          # metadata is dead weight in the cache.
+          rm -rf juce/.git
+
+      # ---------------------------------------------------------------------
+      # Compiler cache
+      # ---------------------------------------------------------------------
+      - name: Set up ccache
+        if: runner.os != 'Windows'
+        uses: hendrikmuhs/ccache-action@v1.2.23
+        with:
+          key: ${{ matrix.name }}
+          max-size: 1G
+
+      - name: Set up sccache
+        if: runner.os == 'Windows'
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: "v0.20.1"
+
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -76,12 +122,18 @@ jobs:
 
       # One configure command for all three runners (bash is available on the
       # Windows images through Git Bash). The MSVC generator needs the
-      # architecture selected up front; the single-config generators ignore
-      # --config at build time. JUCE is fetched by FetchContent during
-      # configure, so a cold run needs network access for the pinned tag.
+      # architecture and the compiler cache name selected up front; the
+      # single-config generators ignore --config at build time.
       - name: Configure
         shell: bash
         run: |
+          launcher=ccache
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            launcher=sccache
+          fi
+
+          juce_dir="$GITHUB_WORKSPACE/juce"
+
           args=(
             -S VELVET2
             -B build
@@ -90,11 +142,16 @@ jobs:
             -DVELVET2_BUILD_PLUGIN_TESTS=ON
             -DVELVET2_COPY_PLUGINS=OFF
             -DVELVET2_ENABLE_LTO=OFF
+            "-DCMAKE_C_COMPILER_LAUNCHER=$launcher"
+            "-DCMAKE_CXX_COMPILER_LAUNCHER=$launcher"
           )
 
           if [ "$RUNNER_OS" = "Windows" ]; then
             args+=(-A x64)
+            juce_dir=$(cygpath -m "$juce_dir")
           fi
+
+          args+=("-DFETCHCONTENT_SOURCE_DIR_JUCE=$juce_dir")
 
           cmake "${args[@]}"
 
@@ -108,3 +165,13 @@ jobs:
       - name: Run tests (macOS, Windows)
         if: runner.os != 'Linux'
         run: ctest --test-dir build --build-config Release --output-on-failure
+
+      - name: Show compiler cache statistics
+        if: always()
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            sccache --show-stats || true
+          else
+            ccache --show-stats || true
+          fi
