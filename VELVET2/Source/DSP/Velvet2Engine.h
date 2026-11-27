@@ -91,6 +91,11 @@ namespace velvet
         float humIncrement = 0.0f;
         float colorSmoothed = 0.0f;
 
+        // Counts down to the next 16-sample colour update.  It has to survive
+        // between process() calls, otherwise the update rate would follow the
+        // host's block size instead of the sample rate.
+        int samplesUntilControlUpdate = 0;
+
         bool prepared = false;
         std::uint32_t noiseSeed = 0x51ED270Bu;
     };

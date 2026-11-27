@@ -89,6 +89,9 @@ private:
     void rebuildOversamplers (int maxBlockSize);
     void updateLatency();
 
+    /** Processes one block no larger than the size prepared in prepareToPlay. */
+    void processChunk (juce::AudioBuffer<float>& buffer, int startSample, int numSamples);
+
     // One engine per oversampling ratio, prepared up front so that changing the
     // oversampling factor never allocates or resets state on the audio thread.
     std::array<velvet::Velvet2Engine, 4> engines;

@@ -150,14 +150,27 @@ void Velvet2AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     juce::ignoreUnused (midiMessages);
     juce::ScopedNoDenormals noDenormals;
 
-    const int numSamples = buffer.getNumSamples();
-    const int numChannels = buffer.getNumChannels();
+    const int totalSamples = buffer.getNumSamples();
 
-    if (numSamples <= 0)
+    if (totalSamples <= 0)
         return;
 
-    if (numSamples > wetBuffer.getNumSamples())
-        wetBuffer.setSize (2, numSamples, false, false, true);
+    // Some hosts re-block audio without calling prepareToPlay again (offline
+    // rendering, freeze, plug-in graph re-blocking), so a block can arrive that
+    // is larger than the size negotiated earlier.  Chunking keeps every call
+    // inside the buffers and upsamplers that prepareToPlay sized, so the audio
+    // thread never resizes a buffer and the oversampler is never overrun.
+    const int chunkSize = juce::jmax (1, maxBlock);
+
+    for (int offset = 0; offset < totalSamples; offset += chunkSize)
+        processChunk (buffer, offset, juce::jmin (chunkSize, totalSamples - offset));
+
+    metering.publish();
+}
+
+void Velvet2AudioProcessor::processChunk (juce::AudioBuffer<float>& buffer, int startSample, int numSamples)
+{
+    const int numChannels = buffer.getNumChannels();
 
     const int osIndex = juce::jlimit (0, 3, static_cast<int> (*apvts.getRawParameterValue (vp::oversampling)));
     auto& engine = engines[static_cast<size_t> (osIndex)];
@@ -179,7 +192,7 @@ void Velvet2AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     for (int ch = 0; ch < 2; ++ch)
     {
         const int sourceChannel = juce::jmin (ch, numChannels - 1);
-        wetBuffer.copyFrom (ch, 0, buffer, juce::jmax (0, sourceChannel), 0, numSamples);
+        wetBuffer.copyFrom (ch, 0, buffer, juce::jmax (0, sourceChannel), startSample, numSamples);
     }
 
     if (oversampler != nullptr)
@@ -215,8 +228,8 @@ void Velvet2AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
     const float* grBuffer = engine.getGainReductionBuffer();
     const int grSize = engine.getGainReductionBufferSize();
 
-    auto* outL = buffer.getWritePointer (0);
-    auto* outR = numChannels > 1 ? buffer.getWritePointer (1) : nullptr;
+    auto* outL = buffer.getWritePointer (0, startSample);
+    auto* outR = numChannels > 1 ? buffer.getWritePointer (1, startSample) : nullptr;
 
     for (int i = 0; i < numSamples; ++i)
     {
@@ -252,8 +265,6 @@ void Velvet2AudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce
         if (outR != nullptr)
             outR[i] = r;
     }
-
-    metering.publish();
 }
 
 //==============================================================================

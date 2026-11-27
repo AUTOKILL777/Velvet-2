@@ -46,6 +46,7 @@ namespace velvet
             n.reset();
 
         humPhase = 0.0;
+        samplesUntilControlUpdate = 0;
         lastGrDb = 0.0f;
         std::fill (grBuffer.begin(), grBuffer.end(), 0.0f);
     }
@@ -86,7 +87,8 @@ namespace velvet
 
         // Control-rate colour update (every 16 samples) keeps the nonlinearity
         // calibration out of the per-sample path while following automation.
-        int samplesUntilControlUpdate = 0;
+        // The counter is engine state, so a host can change its block size
+        // without changing how fast the colour follows automation.
         float colorCurrent = clamp (colorSmoothed, 0.0f, 1.0f);
         bool analogActive = params.analog && colorCurrent > 0.0005f;
 
