@@ -42,8 +42,12 @@ jobs:
         include:
           - name: Linux x86_64
             os: ubuntu-24.04
+          # macos-latest resolves to the Apple Silicon image for this
+          # repository (macos-26-arm64 at the time of writing). macos-14 is
+          # not provisionable here: that label cancels the job immediately
+          # with "configuration not supported".
           - name: macOS arm64
-            os: macos-14
+            os: macos-latest
           - name: Windows x64
             os: windows-2022
 
