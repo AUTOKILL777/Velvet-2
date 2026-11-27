@@ -1,0 +1,106 @@
+name: CI
+
+# Cross-platform build + test matrix for VELVET-2.
+#
+# Every job configures the top-level CMake project and builds the default
+# target set, which is:
+#
+#   * Velvet2_VST3 / Velvet2_Standalone  (plus Velvet2_AU on macOS)
+#   * velvet2_tests                      the JUCE-free DSP engine suite
+#   * Velvet2PluginTests                 headless AudioProcessor suite
+#
+# Both suites are registered with CTest, so one `ctest` run covers everything.
+# Velvet2PluginTests compiles the plug-in sources a second time, and the
+# plug-in targets compile them for the wrappers, so a platform-specific
+# breakage anywhere in the shared sources fails the job.
+#
+# The plug-in test app never creates a window and no editor is shown, so no
+# interactive desktop is needed; Linux still runs it under Xvfb because JUCE
+# initialises the GUI subsystem on startup.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            os: ubuntu-24.04
+          - name: macOS arm64
+            os: macos-14
+          - name: Windows x64
+            os: windows-2022
+
+    steps:
+      - name: Check out sources
+        uses: actions/checkout@v4
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            libasound2-dev \
+            libx11-dev \
+            libxext-dev \
+            libxinerama-dev \
+            libxrandr-dev \
+            libxcursor-dev \
+            libxcomposite-dev \
+            libfreetype-dev \
+            libfontconfig-dev \
+            libgl1-mesa-dev \
+            xvfb
+
+      # One configure command for all three runners (bash is available on the
+      # Windows images through Git Bash). The MSVC generator needs the
+      # architecture selected up front; the single-config generators ignore
+      # --config at build time. JUCE is fetched by FetchContent during
+      # configure, so a cold run needs network access for the pinned tag.
+      - name: Configure
+        shell: bash
+        run: |
+          args=(
+            -S VELVET2
+            -B build
+            -DCMAKE_BUILD_TYPE=Release
+            -DVELVET2_BUILD_TESTS=ON
+            -DVELVET2_BUILD_PLUGIN_TESTS=ON
+            -DVELVET2_COPY_PLUGINS=OFF
+            -DVELVET2_ENABLE_LTO=OFF
+          )
+
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            args+=(-A x64)
+          fi
+
+          cmake "${args[@]}"
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Run tests (Linux, headless)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a ctest --test-dir build --build-config Release --output-on-failure
+
+      - name: Run tests (macOS, Windows)
+        if: runner.os != 'Linux'
+        run: ctest --test-dir build --build-config Release --output-on-failure
