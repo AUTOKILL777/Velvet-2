@@ -101,6 +101,15 @@ jobs:
         with:
           version: "v0.20.1"
 
+      # The Visual Studio generator ignores CMAKE_<LANG>_COMPILER_LAUNCHER, so
+      # a compiler cache can only work on Windows through Ninja, which needs
+      # the MSVC environment (cl, INCLUDE, LIB) exported first.
+      - name: Set up MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -121,9 +130,8 @@ jobs:
             xvfb
 
       # One configure command for all three runners (bash is available on the
-      # Windows images through Git Bash). The MSVC generator needs the
-      # architecture and the compiler cache name selected up front; the
-      # single-config generators ignore --config at build time.
+      # Windows images through Git Bash). All three use single-config
+      # generators, so --config at build time is simply ignored.
       - name: Configure
         shell: bash
         run: |
@@ -147,7 +155,7 @@ jobs:
           )
 
           if [ "$RUNNER_OS" = "Windows" ]; then
-            args+=(-A x64)
+            args+=(-G Ninja)
             juce_dir=$(cygpath -m "$juce_dir")
           fi
 
